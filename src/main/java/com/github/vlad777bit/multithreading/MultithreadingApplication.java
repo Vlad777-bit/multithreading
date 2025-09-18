@@ -1,5 +1,6 @@
 package com.github.vlad777bit.multithreading;
 
+import com.github.vlad777bit.multithreading.states.*;
 import com.github.vlad777bit.multithreading.tasks.CounterThread;
 import com.github.vlad777bit.multithreading.tasks.LoggerTask;
 import com.github.vlad777bit.multithreading.util.ThreadDump;
@@ -18,26 +19,55 @@ public class MultithreadingApplication {
     @Bean
     CommandLineRunner demo() {
         return args -> {
-            // 1) Поток через наследование Thread
-            Thread counterWorker = new CounterThread("CounterWorker", 5, 200);
+            Object lockBlocked = new Object();
+            Object lockWaiting = new Object();
 
-            // 2) Поток через реализацию Runnable
-            Thread loggerThread = new Thread(new LoggerTask(5, 300), "LoggerThread");
+            // Вспомогательные потоки
+            Thread lockHolder = new LockHolder(lockBlocked, 3000); // держит монитор 3 сек
+            Thread notifier   = new Notifier(lockWaiting, 2000);   // разбудит waiting через 2 сек
 
-            counterWorker.start();
-            loggerThread.start();
+            // Основные "демонстрируемые" потоки
+            Thread blockedWorker      = new BlockedWorker(lockBlocked);         // попадёт в BLOCKED
+            Thread waitingWorker      = new WaitingWorker(lockWaiting);         // попадёт в WAITING
+            Thread timedSleepingWorker= new TimedSleepingWorker(1500, 3);       // попадёт в TIMED_WAITING
 
-            // небольшая пауза — чтобы потоки успели стартовать до дампа
-            Thread.sleep(120);
+            // Печатаем стартовые состояния (NEW)
+            System.out.println("=== Initial states (NEW) ===");
+            States.printState(blockedWorker);
+            States.printState(waitingWorker);
+            States.printState(timedSleepingWorker);
 
-            System.out.println("\n=== Активные потоки (фрагмент) ===");
-            ThreadDump.printActiveThreads();
+            // Запускаем наблюдатель за состояниями (печатает только изменения)
+            StateWatcher watcher = new StateWatcher(
+                    new Thread[]{blockedWorker, waitingWorker, timedSleepingWorker},
+                    150 /*ms between polls*/
+            );
+            Thread watcherThread = new Thread(watcher, "StateWatcher");
+            watcherThread.setDaemon(true);
+            watcherThread.start();
 
-            // дожидаемся завершения пользовательских потоков
-            counterWorker.join();
-            loggerThread.join();
+            // Стартуем помощников так, чтобы зафиксировать нужные состояния
+            lockHolder.start();   // держит lockBlocked -> BlockedWorker застрянет в BLOCKED
+            notifier.start();     // через 2 сек разбудит waiting
 
-            System.out.println("\n=== Завершено ===");
+            // Стартуем демонстрационные потоки
+            blockedWorker.start();
+            waitingWorker.start();
+            timedSleepingWorker.start();
+
+            // Ждём завершения основных потоков
+            blockedWorker.join();
+            waitingWorker.join();
+            timedSleepingWorker.join();
+
+            // Завершаем watcher
+            watcher.stopWatching();
+            watcherThread.join(500);
+
+            System.out.println("=== Done (TERMINATED) ===");
+            States.printState(blockedWorker);
+            States.printState(waitingWorker);
+            States.printState(timedSleepingWorker);
         };
     }
 }
