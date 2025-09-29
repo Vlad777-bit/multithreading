@@ -14,30 +14,4 @@ public class MultithreadingApplication {
     public static void main(String[] args) {
         SpringApplication.run(MultithreadingApplication.class, args);
     }
-
-    @Bean
-    CommandLineRunner demo() {
-        return args -> {
-            // 1) Поток через наследование Thread
-            Thread counterWorker = new CounterThread("CounterWorker", 5, 200);
-
-            // 2) Поток через реализацию Runnable
-            Thread loggerThread = new Thread(new LoggerTask(5, 300), "LoggerThread");
-
-            counterWorker.start();
-            loggerThread.start();
-
-            // небольшая пауза — чтобы потоки успели стартовать до дампа
-            Thread.sleep(120);
-
-            System.out.println("\n=== Активные потоки (фрагмент) ===");
-            ThreadDump.printActiveThreads();
-
-            // дожидаемся завершения пользовательских потоков
-            counterWorker.join();
-            loggerThread.join();
-
-            System.out.println("\n=== Завершено ===");
-        };
-    }
 }
