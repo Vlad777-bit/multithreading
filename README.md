@@ -1,135 +1,40 @@
-# Multithreading Demo (Spring Boot, Java 17, Gradle Groovy)
+# Deadlock, Livelock, Starvation — демонстрация и предотвращение
 
-Демонстрационное приложение по теме **«Основы потоков»**: два способа создания потоков (**наследование `Thread`** и **реализация `Runnable`**), вывод имени/порядкового номера и печать списка активных потоков.
+## Цель
+Показать воспроизводимые примеры Deadlock/Livelock/Starvation и способы их диагностики и предотвращения.
 
-## Что делает кратко
-- При старте приложения создаются два потока:
-  - `CounterWorker` — класс `CounterThread` (**extends Thread**).
-  - `LoggerThread` — объект `Thread(new LoggerTask(...))`, где `LoggerTask` (**implements Runnable**).
-- Каждый поток выводит в консоль **имя** и **порядковый номер** шага.
-- После запуска потоков приложение печатает **список активных потоков** (имя, id, состояние, daemon).
-- Приложение дожидается завершения обоих потоков и завершает работу.
+## Среда
+Java 17, Spring Boot (CLI), запуск: `--app.mode=deadlock|livelock|starvation`.
 
----
+## Этапы
+1. **Deadlock**: два потока захватывают `resourceA` и `resourceB` в противоположном порядке → зависание.
+2. **Диагностика**: `jstack -l <PID>` или `kill -3 <PID>` для дампа. В дампе — секция `Found one Java-level deadlock`.  
+   Источники: Oracle jstack; Troubleshooting hangs. [1][2]
+3. **Livelock**: два «вежливых» потока постоянно отступают, активно меняя состояние, но прогресса нет. [3]
+4. **Starvation**: нечестная блокировка/приоритет приводит к тому, что один поток почти не получает CPU/lock. [4]
+5. **Предотвращение**:
+    - Deadlock: глобальный порядок захвата/таймауты/разбиение крит. секций. [5]
+    - Livelock: таймауты, случайный backoff, лимиты ретраев. [3]
+    - Starvation: справедливые блокировки (`ReentrantLock(true)`), избегать завышенных приоритетов. [4]
 
-## Архитектура и основные классы
+## Промежуточные результаты
+- Deadlock: приложение зависло, в дампе `Found one Java-level deadlock`, указаны два потока, каждый BLOCKED, ждёт монитор другого.
+- Livelock: потоки активны (RUNNABLE), но работа не движется; по завершении демонстрации — нет результата.
+- Starvation: счётчик «Starved acquired lock times» мал/ноль, тогда как «hog» держит lock почти постоянно.
 
-```
-src/main/java/com/github/vlad777bit/multithreading
-├─ MultithreadingApplication.java        # Spring Boot entrypoint + CommandLineRunner
-├─ service/
-│  └─ CounterService.java                # Простой сервис: печать "[name] step #i"
-├─ tasks/
-│  ├─ CounterThread.java                 # Способ 1: extends Thread
-│  └─ LoggerTask.java                    # Способ 2: implements Runnable
-└─ util/
-   └─ ThreadDump.java                    # Вывод списка активных потоков
-```
+## Вставка из jstack (фрагмент)
 
-### Потоки
-- **CounterThread** (`extends Thread`): принимает имя потока, лимит шагов и паузу между шагами; внутри использует `CounterService`.
-- **LoggerTask** (`implements Runnable`): принимает лимит шагов и паузу; имя берёт из `Thread.currentThread().getName()`.
+- "Т1-A-then-B" ... waiting to lock <0xA> owned by "Т2-B-then-A"
+- "Т2-B-then-A" ... waiting to lock <0xB> owned by "Т1-A-then-B"
 
-### Вывод активных потоков
-- Класс **`ThreadDump`** использует `Thread.getAllStackTraces().keySet()` для получения списка потоков, фильтрует живые и выводит:
-  ```
-  name=<имя> id=<id> state=<состояние> daemon=<true|false>
-  ```
+## Выводы
+- Deadlock устраняется упорядочением захватов и/или таймаутами.
+- Livelock устраняется таймаутами/рандомизацией/backoff.
+- Starvation уменьшается справедливыми блокировками и отказом от «игры приоритетами».
 
----
-
-## Сборщик и зависимости
-
-- **Java:** 17 (Gradle Toolchain)
-- **Сборщик:** **Gradle (Groovy DSL)** — wrapper `./gradlew`
-- **Фреймворк:** Spring Boot 3.3.x
-- **Зависимости:**
-  - `org.springframework.boot:spring-boot-starter` — базовая инфраструктура приложения
-  - `org.springframework.boot:spring-boot-starter-test` — тестирование (опционально)
-
-### build.gradle (ключевые фрагменты)
-```groovy
-plugins {
-    id 'java'
-    id 'org.springframework.boot' version '3.3.4'
-    id 'io.spring.dependency-management' version '1.1.6'
-}
-
-group = 'com.github.vlad777bit'
-version = '0.0.1-SNAPSHOT'
-
-java {
-    toolchain { languageVersion = JavaLanguageVersion.of(17) }
-}
-
-repositories { mavenCentral() }
-
-dependencies {
-    implementation 'org.springframework.boot:spring-boot-starter'
-    testImplementation 'org.springframework.boot:spring-boot-starter-test'
-}
-
-tasks.withType(Test).configureEach {
-    useJUnitPlatform()
-}
-```
-
----
-
-## Как запустить
-
-```bash
-# запуск из исходников
-./gradlew bootRun
-
-# сборка jar и запуск
-./gradlew clean build
-java -jar build/libs/multithreading-0.0.1-SNAPSHOT.jar
-```
-
-> Требуется установленный JDK 17 (Gradle toolchain может подтянуть нужную версию, если настроено).
-
----
-
-## Ожидаемый вывод (пример)
-
-```
-[CounterWorker] step #1
-[LoggerThread] log #1
-[CounterWorker] step #2
-[LoggerThread] log #2
-...
-
-=== Активные потоки (фрагмент) ===
-name=CounterWorker                  id=23    state=RUNNABLE      daemon=false
-name=LoggerThread                   id=24    state=TIMED_WAITING daemon=false
-name=main                           id=1     state=RUNNABLE      daemon=false
-...
-
-=== Завершено ===
-```
-
----
-
-## Настройки и параметры
-
-- Число итераций и задержки задаются при создании потоков в `MultithreadingApplication#demo()`:
-  ```java
-  Thread counterWorker = new CounterThread("CounterWorker", 5, 200); // 5 шагов, 200 мс
-  Thread loggerThread  = new Thread(new LoggerTask(5, 300), "LoggerThread"); // 5 шагов, 300 мс
-  ```
-- При необходимости можно изменить имена потоков на более предметные (например, `ProducerThread`, `ConsumerThread`).
-
----
-
-## Чек-лист самопроверки (под задание)
-
-- [x] Реализованы оба способа создания потоков: **extends Thread** и **implements Runnable**  
-- [x] Потоки выводят **имя** и **порядковый номер**  
-- [x] Выводится **список всех активных потоков** (имя/id/состояние/daemon)  
-- [x] Исходники структурированы; запуск через Gradle; краткий README приложен  
-
----
-
-## Лицензия
-MIT / Apache-2.0 (на выбор проекта).
+## Ссылки
+[1] Oracle: `jstack` (Java 17) — описание и синтаксис.  
+[2] Oracle: Troubleshoot process hangs and loops.  
+[3] Oracle Tutorial: Starvation and Livelock — определения и примеры.  
+[4] Про приоритеты и риск starvation.  
+[5] Стратегия lock ordering для предотвращения deadlock.
