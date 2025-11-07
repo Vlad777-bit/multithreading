@@ -1,135 +1,32 @@
-# Multithreading Demo (Spring Boot, Java 17, Gradle Groovy)
+# Отчёт: сервер задач на BlockingQueue (Producer–Consumer)
 
-Демонстрационное приложение по теме **«Основы потоков»**: два способа создания потоков (**наследование `Thread`** и **реализация `Runnable`**), вывод имени/порядкового номера и печать списка активных потоков.
+## Цель
+Реализовать многопоточное приложение, где несколько производителей публикуют задачи (URL), а несколько потребителей их обрабатывают (скачивают страницу и извлекают `<title>`), используя `BlockingQueue`.
 
-## Что делает кратко
-- При старте приложения создаются два потока:
-  - `CounterWorker` — класс `CounterThread` (**extends Thread**).
-  - `LoggerThread` — объект `Thread(new LoggerTask(...))`, где `LoggerTask` (**implements Runnable**).
-- Каждый поток выводит в консоль **имя** и **порядковый номер** шага.
-- После запуска потоков приложение печатает **список активных потоков** (имя, id, состояние, daemon).
-- Приложение дожидается завершения обоих потоков и завершает работу.
+## Архитектура
+- **Очередь задач:** `LinkedBlockingQueue<UrlTask>` с ограниченной ёмкостью (backpressure).
+- **Производители (Producer):** `UrlProducer` кладёт URL в очередь (`queue.put` — блокирующая постановка).
+- **Потребители (Consumer):** `UrlConsumer` забирает задачи (`queue.take`), делает HTTP-запрос (`HttpClient`), извлекает `<title>`, учитывает успех/ошибку.
+- **Завершение:** «poison pill» (`UrlTask.POISON`) — по одному на каждого потребителя.
+- **Сервер-оркестратор:** `BlockingQueueServer` — создаёт очереди/пулы, шардирует входные URL между продюсерами, ждёт завершение, печатает сводку.
 
----
+## Этапы выполнения
+1. Спроектирована модель `UrlTask` и утилита `TitleExtractor`.
+2. Реализованы `UrlProducer` (постановка задач) и `UrlConsumer` (обработка, логирование, учёт метрик).
+3. Добавлена координация запуска и корректного завершения через `BlockingQueueServer` и «poison pill».
+4. Интеграция со Spring Boot (`CommandLineRunner`) и параметризация числа продюсеров/потребителей/ёмкости.
+5. Тестовый прогон на наборе публичных URL; сбор итоговых метрик.
 
-## Архитектура и основные классы
+## Промежуточные результаты
+- Для каждого URL выводится статус обработки: `[OK]/[ERR]`, HTTP-код/исключение, время ответа, извлечённый `<title>`.
+- В конце — сводка: `OK`, `FAIL`, общее время.
 
-```
-src/main/java/com/github/vlad777bit/multithreading
-├─ MultithreadingApplication.java        # Spring Boot entrypoint + CommandLineRunner
-├─ service/
-│  └─ CounterService.java                # Простой сервис: печать "[name] step #i"
-├─ tasks/
-│  ├─ CounterThread.java                 # Способ 1: extends Thread
-│  └─ LoggerTask.java                    # Способ 2: implements Runnable
-└─ util/
-   └─ ThreadDump.java                    # Вывод списка активных потоков
-```
+## Выводы
+- `BlockingQueue` обеспечивает безопасную передачу задач между потоками и естественный backpressure.
+- «Poison pill» — простой и надёжный способ корректного завершения потребителей.
+- Декомпозиция на производителей/потребителей и оркестратор упрощает расширение (например, биндинг к другим источникам задач или другой тип обработки).
 
-### Потоки
-- **CounterThread** (`extends Thread`): принимает имя потока, лимит шагов и паузу между шагами; внутри использует `CounterService`.
-- **LoggerTask** (`implements Runnable`): принимает лимит шагов и паузу; имя берёт из `Thread.currentThread().getName()`.
-
-### Вывод активных потоков
-- Класс **`ThreadDump`** использует `Thread.getAllStackTraces().keySet()` для получения списка потоков, фильтрует живые и выводит:
-  ```
-  name=<имя> id=<id> state=<состояние> daemon=<true|false>
-  ```
-
----
-
-## Сборщик и зависимости
-
-- **Java:** 17 (Gradle Toolchain)
-- **Сборщик:** **Gradle (Groovy DSL)** — wrapper `./gradlew`
-- **Фреймворк:** Spring Boot 3.3.x
-- **Зависимости:**
-  - `org.springframework.boot:spring-boot-starter` — базовая инфраструктура приложения
-  - `org.springframework.boot:spring-boot-starter-test` — тестирование (опционально)
-
-### build.gradle (ключевые фрагменты)
-```groovy
-plugins {
-    id 'java'
-    id 'org.springframework.boot' version '3.3.4'
-    id 'io.spring.dependency-management' version '1.1.6'
-}
-
-group = 'com.github.vlad777bit'
-version = '0.0.1-SNAPSHOT'
-
-java {
-    toolchain { languageVersion = JavaLanguageVersion.of(17) }
-}
-
-repositories { mavenCentral() }
-
-dependencies {
-    implementation 'org.springframework.boot:spring-boot-starter'
-    testImplementation 'org.springframework.boot:spring-boot-starter-test'
-}
-
-tasks.withType(Test).configureEach {
-    useJUnitPlatform()
-}
-```
-
----
-
-## Как запустить
-
-```bash
-# запуск из исходников
-./gradlew bootRun
-
-# сборка jar и запуск
-./gradlew clean build
-java -jar build/libs/multithreading-0.0.1-SNAPSHOT.jar
-```
-
-> Требуется установленный JDK 17 (Gradle toolchain может подтянуть нужную версию, если настроено).
-
----
-
-## Ожидаемый вывод (пример)
-
-```
-[CounterWorker] step #1
-[LoggerThread] log #1
-[CounterWorker] step #2
-[LoggerThread] log #2
-...
-
-=== Активные потоки (фрагмент) ===
-name=CounterWorker                  id=23    state=RUNNABLE      daemon=false
-name=LoggerThread                   id=24    state=TIMED_WAITING daemon=false
-name=main                           id=1     state=RUNNABLE      daemon=false
-...
-
-=== Завершено ===
-```
-
----
-
-## Настройки и параметры
-
-- Число итераций и задержки задаются при создании потоков в `MultithreadingApplication#demo()`:
-  ```java
-  Thread counterWorker = new CounterThread("CounterWorker", 5, 200); // 5 шагов, 200 мс
-  Thread loggerThread  = new Thread(new LoggerTask(5, 300), "LoggerThread"); // 5 шагов, 300 мс
-  ```
-- При необходимости можно изменить имена потоков на более предметные (например, `ProducerThread`, `ConsumerThread`).
-
----
-
-## Чек-лист самопроверки (под задание)
-
-- [x] Реализованы оба способа создания потоков: **extends Thread** и **implements Runnable**  
-- [x] Потоки выводят **имя** и **порядковый номер**  
-- [x] Выводится **список всех активных потоков** (имя/id/состояние/daemon)  
-- [x] Исходники структурированы; запуск через Gradle; краткий README приложен  
-
----
-
-## Лицензия
-MIT / Apache-2.0 (на выбор проекта).
+## Чек-лист
+- [x] Использована `BlockingQueue` и реализовано многопоточное приложение Producer–Consumer.
+- [x] Программа имитирует работу сервера задач (очередь URL, загрузка и парсинг заголовка).
+- [x] Подготовлен краткий отчёт о выполнении работы.
